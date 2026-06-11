@@ -1,0 +1,147 @@
+flask
+flask-socketio
+eventlet
+from flask import Flask, render_template, request, session
+from flask_socketio import SocketIO, emit, join_room, leave_room
+import eventlet
+
+eventlet.monkey_patch()
+
+app = Flask(__name__)
+app.config['SECRET_KEY'] = 'super-secret-key-change-in-production'
+socketio = SocketIO(app, cors_allowed_origins="*")
+
+# Store messages (in-memory - resets when server restarts)
+messages = []
+
+@app.route('/')
+def index():
+    return render_template('index.html')
+
+@socketio.on('join')
+def on_join(data):
+    username = data['username']
+    room = 'general'  # Single global room for simplicity
+    join_room(room)
+    
+    emit('status', {
+        'msg': f'{username} has joined the chat.',
+        'username': 'System'
+    }, room=room)
+    
+    # Send message history to new user
+    emit('history', {'messages': messages[-50:]})  # Last 50 messages
+
+@socketio.on('message')
+def handle_message(data):
+    username = data['username']
+    msg = data['message']
+    
+    message_data = {
+        'username': username,
+        'message': msg,
+        'timestamp': 'just now'
+    }
+    
+    messages.append(message_data)
+    
+    emit('message', message_data, room='general')
+
+@socketio.on('disconnect')
+def on_disconnect():
+    # Optional: handle user leaving
+    pass
+
+if __name__ == '__main__':
+    print(" Chat platform running at http://localhost:5000")
+    socketio.run(app, host='0.0.0.0', port=5000, debug=True) <!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Textly - Chat</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; margin: 0; background: #0f0f1a; color: #fff; }
+    #chat { max-width: 800px; margin: 20px auto; background: #1a1a2e; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+    #messages { height: 70vh; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+    .message { max-width: 75%; padding: 12px 16px; border-radius: 18px; }
+    .own { background: #4e54c8; align-self: flex-end; border-bottom-right-radius: 4px; }
+    .other { background: #2a2a3a; align-self: flex-start; border-bottom-left-radius: 4px; }
+    #input-area { padding: 15px; background: #16213e; display: flex; gap: 10px; }
+    input { flex: 1; padding: 14px; border: none; border-radius: 25px; background: #0f0f1a; color: white; }
+    button { padding: 0 24px; background: #4e54c8; color: white; border: none; border-radius: 25px; cursor: pointer; }
+    .username { font-weight: bold; margin-bottom: 4px; font-size: 0.9em; }
+    .system { color: #22c55e; font-style: italic; }
+  </style>
+</head>
+<body>
+  <div id="chat">
+    <div id="messages"></div>
+    <div id="input-area">
+      <input type="text" id="username" placeholder="Your username" value="User">
+      <input type="text" id="message-input" placeholder="Type a message...">
+      <button onclick="sendMessage()">Send</button>
+    </div>
+  </div>
+
+  <script>
+    const socket = io();
+    let username = "User";
+
+    function updateUsername() {
+      username = document.getElementById('username').value || "Anonymous";
+    }
+
+    function addMessage(data, isOwn = false) {
+      const messagesDiv = document.getElementById('messages');
+      const msgDiv = document.createElement('div');
+      msgDiv.className = `message ${isOwn ? 'own' : 'other'}`;
+      
+      if (data.username === 'System') {
+        msgDiv.className = 'message system';
+        msgDiv.textContent = data.msg;
+      } else {
+        msgDiv.innerHTML = `
+          <div class="username">${data.username}</div>
+          <div>${data.message}</div>
+        `;
+      }
+      messagesDiv.appendChild(msgDiv);
+      messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+
+    socket.on('connect', () => {
+      updateUsername();
+      socket.emit('join', { username });
+    });
+
+    socket.on('message', (data) => {
+      addMessage(data);
+    });
+
+    socket.on('status', (data) => {
+      addMessage(data);
+    });
+
+    socket.on('history', (data) => {
+      data.messages.forEach(msg => addMessage(msg));
+    });
+
+    function sendMessage() {
+      const input = document.getElementById('message-input');
+      const msg = input.value.trim();
+      if (!msg) return;
+
+      updateUsername();
+      socket.emit('message', { username, message: msg });
+      input.value = '';
+    }
+
+    // Send on Enter
+    document.getElementById('message-input').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') sendMessage();
+    });
+  </script>
+</body>
+</html>
